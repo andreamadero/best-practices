@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Add a Markdown document to the product marketing library."""
+
+import argparse
+import base64
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+REPOSITORY = "andreamadero/product-marketing"
+TOPICS = ("product-marketing", "growth-marketing")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("topic", choices=TOPICS)
+    parser.add_argument("file", type=Path, help="UTF-8 Markdown file")
+    parser.add_argument("--slug", help="Destination name without .md")
+    parser.add_argument(
+        "--publish", action="store_true", help="Create the file in the public repository"
+    )
+    args = parser.parse_args()
+
+    slug = args.slug if args.slug is not None else re.sub(
+        r"[^a-z0-9]+", "-", args.file.stem.lower()
+    ).strip("-")
+    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug):
+        parser.error("Use a slug like 'activation-metrics'.")
+
+    if args.file.suffix.lower() != ".md" or not args.file.is_file():
+        parser.error("Choose an existing .md file.")
+
+    try:
+        content = args.file.read_bytes()
+        markdown = content.decode("utf-8")
+    except (OSError, UnicodeError) as error:
+        parser.error(f"Could not read the Markdown file: {error}")
+
+    if not markdown.strip() or "\x00" in markdown:
+        parser.error("Choose a nonempty UTF-8 Markdown document.")
+
+    destination = f"docs/{args.topic}/{slug}.md"
+    print(f"{args.file} -> {REPOSITORY}/{destination} (public)", flush=True)
+    if not args.publish:
+        print("Preview only. Add --publish to create this document on GitHub.")
+        return 0
+
+    payload = json.dumps({
+        "message": f"Add {args.topic} note: {slug}",
+        "content": base64.b64encode(content).decode("ascii"),
+    })
+    try:
+        result = subprocess.run(
+            [
+                "gh", "api", "--hostname", "github.com", "--method", "PUT",
+                f"repos/{REPOSITORY}/contents/{destination}", "--input", "-",
+                "--jq", ".content.html_url",
+            ],
+            input=payload,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        print("Install GitHub CLI and run gh auth login before publishing.", file=sys.stderr)
+        return 1
+
+    return result.returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())
